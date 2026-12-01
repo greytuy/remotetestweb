@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       debug:
-        description: 'Enable private local diagnostics (never upload them publicly)'
+        description: 'Enable detailed diagnostic output'
         required: false
         default: false
         type: boolean
 
-# Each backup destination has one writer. Never cancel a running backup to start another.
+# Serialize executions and allow the active job to finish.
 concurrency:
   group: ci-cd-pipeline
   cancel-in-progress: false
@@ -39,17 +39,17 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNTIME_REF -notmatch '^[0-9a-f]{40}$') {
-            throw 'Set RUNNER_CONTROL_REF to the reviewed 40-character commit of greytuy/runner-control.'
+            throw 'Configure a valid 40-character dependency revision.'
           }
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           $runsUri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/workflows/main.yml/runs?status=in_progress&per_page=100"
           $activeRuns = Invoke-RestMethod -Uri $runsUri -Headers $headers
           if ($activeRuns.total_count -gt 100 -or $null -eq $activeRuns.workflow_runs) {
-            throw 'Cannot safely determine whether another workspace is active.'
+            throw 'Unable to validate active executions.'
           }
           $otherRuns = @($activeRuns.workflow_runs | Where-Object { [string]$_.id -ne $env:GITHUB_RUN_ID })
           if ($otherRuns.Count -gt 0) {
-            throw 'Another remote workspace is still running. Wait for it to finish before starting this run.'
+            throw 'Another execution is active. Wait for it to finish before starting this run.'
           }
           $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/attempts/$env:GITHUB_RUN_ATTEMPT/jobs"
           $response = Invoke-RestMethod -Uri $uri -Headers $headers
@@ -76,7 +76,7 @@ jobs:
           RESTIC_PASSWORD: ${{ secrets.RESTIC_PASSWORD }}
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
           TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
-        run: ./runner-control/src/Start-Runner.ps1 -Stage Prepare
+        run: ./runner-control/src/Invoke-Stage.ps1 -Stage Prepare
 
       - name: Restore workspace
         shell: pwsh
@@ -88,17 +88,17 @@ jobs:
           RESTIC_PASSWORD: ${{ secrets.RESTIC_PASSWORD }}
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
           TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
-        run: ./runner-control/src/Start-Runner.ps1 -Stage Restore
+        run: ./runner-control/src/Invoke-Stage.ps1 -Stage Restore
 
-      - name: Install tools
+      - name: Install dependencies
         shell: pwsh
-        run: ./runner-control/src/Start-Runner.ps1 -Stage Tools
+        run: ./runner-control/src/Invoke-Stage.ps1 -Stage Tools
 
-      - name: Install desktop components
+      - name: Configure components
         shell: pwsh
-        run: ./runner-control/src/Start-Runner.ps1 -Stage Desktop
+        run: ./runner-control/src/Invoke-Stage.ps1 -Stage Desktop
 
-      - name: Start services (ready for connection)
+      - name: Validate services
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,7 +108,7 @@ jobs:
           RESTIC_PASSWORD: ${{ secrets.RESTIC_PASSWORD }}
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
           TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
-        run: ./runner-control/src/Start-Runner.ps1 -Stage Connect
+        run: ./runner-control/src/Invoke-Stage.ps1 -Stage Connect
 
       - name: Run scheduled tasks
         shell: pwsh
@@ -120,4 +120,4 @@ jobs:
           RESTIC_PASSWORD: ${{ secrets.RESTIC_PASSWORD }}
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
           TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
-        run: ./runner-control/src/Start-Runner.ps1 -Stage Run
+        run: ./runner-control/src/Invoke-Stage.ps1 -Stage Run
