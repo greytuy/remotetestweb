@@ -94,6 +94,10 @@ jobs:
         shell: pwsh
         run: ./runner-control/src/Start-Runner.ps1 -Stage Tools
 
+      - name: Install desktop components
+        shell: pwsh
+        run: ./runner-control/src/Start-Runner.ps1 -Stage Desktop
+
       - name: Start services (ready for connection)
         shell: pwsh
         env:
